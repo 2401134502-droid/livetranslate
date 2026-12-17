@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#101827">
+<title>LiveTranslate｜多语言字幕翻译</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1220;--panel:#142035;--line:#2b3b53;--text:#f4f7fb;--muted:#a9b7ca;--green:#64dfb1;--blue:#91baff}
+*{box-sizing:border-box}body{margin:0;background:linear-gradient(160deg,#172b45,#0a1120 68%);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;min-height:100vh}
+main{max-width:720px;margin:auto;padding:28px 17px calc(36px + env(safe-area-inset-bottom))}
+header{padding:12px 3px 22px}.brand{font-size:12px;letter-spacing:.18em;color:var(--green);font-weight:800}h1{font-size:30px;margin:9px 0 7px}.subtitle{font-size:14px;color:var(--muted);line-height:1.5}
+.panel{background:rgba(20,32,53,.96);border:1px solid var(--line);border-radius:19px;padding:17px;margin:13px 0;box-shadow:0 12px 32px #0002}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:11px}label{display:block;font-size:12px;color:var(--muted);margin-bottom:7px}select,button{font:inherit;border-radius:12px;padding:13px 12px;width:100%}select{background:#0d1829;border:1px solid var(--line);color:var(--text)}
+.actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}button{border:1px solid transparent;font-weight:700;cursor:pointer}.start{background:var(--green);color:#082319}.stop{background:#293a54;color:#fff}button:disabled{opacity:.42}
+.status{display:flex;align-items:center;gap:9px;color:var(--muted);font-size:13px;margin:15px 1px 0;min-height:20px}.dot{width:8px;height:8px;border-radius:50%;background:#78879c}.dot.live{background:var(--green);box-shadow:0 0 10px var(--green)}
+.caption h2{font-size:12px;letter-spacing:.1em;color:var(--blue);margin:0 0 12px}.caption p{font-size:22px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}.caption .placeholder{color:#71839d;font-size:16px}.translation h2{color:var(--green)}.hint{font-size:12px;line-height:1.6;color:var(--muted)}
+@media(max-width:390px){h1{font-size:27px}.caption p{font-size:20px}}
+</style>
+</head>
+<body>
+<main>
+<header><div class="brand">LIVE TRANSLATE</div><h1>实时字幕翻译</h1><div class="subtitle">选择英语或韩语语音，翻译为简体中文文字。</div></header>
+<section class="panel">
+ <div class="grid">
+  <div><label for="source">语音输入语言</label><select id="source"><option value="en-US" data-code="en">英语（美国）</option><option value="ko-KR" data-code="ko">韩语</option></select></div>
+  <div><label>翻译目标语言</label><select disabled><option>简体中文</option></select></div>
+ </div>
+ <div class="actions"><button class="start" id="start">🎙 开始收音</button><button class="stop" id="stop" disabled>停止</button></div>
+ <div class="status" aria-live="polite"><span class="dot" id="dot"></span><span id="status">准备就绪，请选择输入语言并开始。</span></div>
+</section>
+<section class="panel caption"><h2 id="sourceLabel">ORIGINAL · 原文</h2><p class="placeholder" id="original">识别到的语音原文会显示在这里……</p></section>
+<section class="panel caption translation"><h2>SIMPLIFIED CHINESE · 简体中文</h2><p class="placeholder" id="translated">中文翻译会显示在这里……</p></section>
+<section class="panel"><div class="hint">说明：语音识别能力取决于 iPhone 浏览器及其语音服务支持情况。翻译需要网络连接。当前版本提供语音转文字和中文文字翻译，不播放中文语音。首次测试建议在 Safari 前台打开并允许麦克风权限。</div><button id="clear" style="margin-top:13px;background:#26364d;color:#eaf1fb">清空字幕</button></section>
+</main>
+<script>
+(() => {
+ const $=id=>document.getElementById(id);
+ const SpeechRecognition=window.SpeechRecognition||window.webkitSpeechRecognition;
+ let recognition=null,active=false,finalText='',translationChain=Promise.resolve(),session=0;
+ const sourceCode=()=> $('source').selectedOptions[0].dataset.code;
+ function setStatus(text,live=false){$('status').textContent=text;$('dot').classList.toggle('live',live)}
+ function addOriginal(text){$('original').classList.remove('placeholder');$('original').textContent=finalText+(text?' '+text:'')}
+ async function translate(text,code,sessionId){
+  try{
+   const url='https://api.mymemory.translated.net/get?q='+encodeURIComponent(text)+'&langpair='+code+'|zh-CN';
+   const response=await fetch(url);if(!response.ok)throw Error('network');
+   const data=await response.json();const result=data?.responseData?.translatedText;if(!result)throw Error('empty');
+   if(sessionId!==session)return;
+   $('translated').classList.remove('placeholder');
+   $('translated').textContent=($('translated').dataset.history||'')+( $('translated').dataset.history?'\\n':'')+result;
+   $('translated').dataset.history=$('translated').textContent;
+  }catch(e){if(sessionId===session)setStatus('原文已识别，但中文翻译暂时失败，请检查网络。',active)}
+ }
+ $('source').addEventListener('change',()=>{$('sourceLabel').textContent=$('source').value==='ko-KR'?'KOREAN · 韩语原文':'ENGLISH · 英语原文';if(active)stop()});
+ function start(){
+  if(!SpeechRecognition){setStatus('当前浏览器不支持网页语音识别。请尝试更新 iOS/Safari；若仍不支持，需要更换语音识别方案。');return}
+  if(active)return;
+  const lang=$('source').value,code=sourceCode();session++;const currentSession=session;
+  recognition=new SpeechRecognition();recognition.lang=lang;recognition.continuous=true;recognition.interimResults=true;recognition.maxAlternatives=1;
+  recognition.onstart=()=>{active=true;$('start').disabled=true;$('stop').disabled=false;setStatus('正在聆听'+(code==='ko'?'韩语':'英语')+'……',true)};
+  recognition.onresult=e=>{
+   let interim='';
+   for(let i=e.resultIndex;i<e.results.length;i++){
+    const text=e.results[i][0].transcript.trim();
+    if(e.results[i].isFinal&&text){
+     finalText+=(finalText?' ':'')+text;addOriginal('');
+     translationChain=translationChain.then(()=>translate(text,code,currentSession));
+    }else if(text)interim+=text;
+   }
+   if(interim)addOriginal(interim);
+  };
+  recognition.onerror=e=>{const msg=e.error==='not-allowed'?'麦克风权限被拒绝，请在 Safari 设置中允许麦克风。':e.error==='network'?'语音识别网络错误，请检查网络。':'语音识别提示：'+e.error;setStatus(msg,active)};
+  recognition.onend=()=>{active=false;$('start').disabled=false;$('stop').disabled=true;if($('status').textContent.startsWith('正在聆听'))setStatus('收音已暂停，可再次点击开始。')};
+  try{recognition.start()}catch(e){setStatus('无法启动收音，请稍后重试。')}
+ }
+ function stop(){if(recognition&&active)recognition.stop()}
+ $('start').addEventListener('click',start);$('stop').addEventListener('click',stop);
+ $('clear').addEventListener('click',()=>{session++;finalText='';$('original').textContent='识别到的语音原文会显示在这里……';$('original').classList.add('placeholder');$('translated').textContent='中文翻译会显示在这里……';$('translated').classList.add('placeholder');$('translated').dataset.history='';setStatus('字幕已清空。',active)});
+})();
+</script>
+</body>
+</html>
